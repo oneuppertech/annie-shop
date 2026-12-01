@@ -697,14 +697,19 @@ onBeforeUnmount(() => {
   :key="m.url + idx"
   class="relative h-full w-full shrink-0 snap-center"
 >
-  <video
-    v-if="m.type === 'video'"
-    :src="m.url"
-    class="h-full w-full object-contain"
-    controls
-    playsinline
-    preload="metadata"
-  />
+ <video
+  v-if="m.type === 'video'"
+  :src="m.url"
+  class="h-full w-full cursor-pointer object-contain"
+  muted
+  autoplay
+  loop
+  playsinline
+  preload="metadata"
+  disablepictureinpicture
+  @contextmenu.prevent
+  @click="(e) => (e.target.paused ? e.target.play() : e.target.pause())"
+/>
 
   <img
     v-else
