@@ -20,7 +20,13 @@ const router = createRouter({
       path: '/admin/inventory',
       component: () => import('@/views/admin/InventoryView.vue'),
       meta: { requiresAdmin: true }
-    }
+    },
+    {
+  path: '/custom-request/:token',
+  name: 'custom-request-status',
+  component: () => import('@/views/CustomRequestStatus.vue'),
+  meta: { public: true }
+},
   ],
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) {
