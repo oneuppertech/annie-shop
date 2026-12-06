@@ -5,7 +5,6 @@ import { createCheckout, verifyPayment } from '@/services/checkout'
 
 /* ---------- Config ---------- */
 const LANDING_URL = 'https://anniepetars.com'
-const WHATSAPP = 'https://wa.me/2348084903580'
 const PAGE_SIZE = 24
 const LS_CART = 'ap_cart_v1'
 const CURS = ['NGN', 'USD', 'GBP', 'EUR']
@@ -329,8 +328,13 @@ const cartSubtotal = computed(() => cart.value.reduce((s, i) => s + i.price * i.
 const cartCurrency = computed(() => cart.value[0]?.currency || currency.value)
 
 // Display only. The server (shop_settings.delivery_fees) is the source of truth, so keep these in sync.
-const DELIVERY_FEES = { NGN: 500000, USD: 2500, GBP: 2000, EUR: 2300 }
-const shipping = computed(() => DELIVERY_FEES[cartCurrency.value] ?? 0)
+const cfg = ref({
+  delivery_fees: { NGN: 500000, USD: 2500, GBP: 2000, EUR: 2300 },
+  whatsapp: '2348084903580',
+  paystack_currencies: ['NGN']
+})
+const WHATSAPP = computed(() => `https://wa.me/${cfg.value.whatsapp}`)
+const shipping = computed(() => cfg.value.delivery_fees[cartCurrency.value] ?? 0)
 const cartTotal = computed(() => cartSubtotal.value + shipping.value)
 
 function addToCart(p, variant, qty) {
@@ -444,7 +448,7 @@ async function submitCheckout() {
         `Please send me the international payment details.`
       emptyCart()
       cartOpen.value = false
-      window.location.href = `${WHATSAPP}?text=${encodeURIComponent(msg)}`
+      window.location.href = `${WHATSAPP.value}?text=${encodeURIComponent(msg)}`
       return
     }
 
@@ -517,6 +521,9 @@ watch(
 )
 
 onMounted(() => {
+    ApiService.get('/shop-settings-public')
+    .then((r) => { cfg.value = { ...cfg.value, ...(r?.data ?? r) } })
+    .catch(() => {})
   cart.value = safeLoad(LS_CART)
   if (cart.value[0]?.currency) currency.value = cart.value[0].currency
   parseHash()
