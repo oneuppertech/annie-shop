@@ -8,6 +8,7 @@ const LANDING_URL = 'https://anniepetars.com'
 const WHATSAPP = 'https://wa.me/2348084903580'
 const PAGE_SIZE = 24
 const LS_CART = 'ap_cart_v1'
+const CURS = ['NGN', 'USD', 'GBP', 'EUR']
 
 /* ---------- State ---------- */
 const collections = ref([])
@@ -18,6 +19,7 @@ const loadError = ref(false)
 const hasMore = ref(false)
 const offset = ref(0)
 
+const currency = ref('NGN') // currency the shopper is browsing in
 const searchQuery = ref('')
 const activeCollection = ref('')
 
@@ -51,7 +53,6 @@ const formatKobo = (kobo, cur = 'NGN') =>
     currency: cur,
     minimumFractionDigits: 2
   }).format((kobo || 0) / 100)
-
 
 const text = (row, ...keys) => {
   for (const k of keys) {
@@ -105,15 +106,27 @@ function normalizeProduct(row, index) {
       id: v.id,
       size: v.size || '',
       colour: v.colour || v.color || '',
-      price: num(v, 'price_kobo'),
+      price: num(v, 'price_kobo'), // override in the product's base currency
+      prices: v.prices || {}, // overrides in other currencies: { USD: 280000 }
       stock: num(v, 'stock_quantity') ?? 0
     }))
 
   const col = row.collection && typeof row.collection === 'object' ? row.collection : {}
-
   const colName = text(col, 'name') || text(row, 'collection_name')
   const images = normalizeImages(row)
   const name = text(row, 'name', 'title') || 'AnniePetars piece'
+
+  // { NGN: { price, compare }, USD: { price, compare } }, amounts in minor units
+  const baseCur = text(row, 'currency') || 'NGN'
+  const prices = {
+    [baseCur]: {
+      price: num(row, 'price_kobo') ?? Math.round((num(row, 'price') || 0) * 100),
+      compare: num(row, 'compare_at_price_kobo')
+    }
+  }
+  for (const [c, x] of Object.entries(row.prices || {}))
+    if (Number(x?.price) > 0)
+      prices[c] = { price: Number(x.price), compare: Number(x.compare) || null }
 
   return {
     id: row.id || `p-${index}`,
@@ -123,28 +136,39 @@ function normalizeProduct(row, index) {
     description: text(row, 'description'),
     fabric: text(row, 'fabric'),
     care: text(row, 'care_instructions'),
-    price: num(row, 'price_kobo') ?? Math.round((num(row, 'price') || 0) * 100),
-    compareAt: num(row, 'compare_at_price_kobo'),
-
-    // Correct image mapping
+    prices,
+    baseCur,
     images,
     image: images[0]?.url || '',
-
     collectionName: colName,
     collectionSlug: text(col, 'slug') || text(row, 'collection_slug') || slugify(colName),
     isNew: !!row.is_new_arrival,
     customisable: !!row.is_customisable,
     backorder: !!row.allow_backorder,
-    variants,
-    currency: text(row, 'currency') || 'NGN',
+    variants
   }
 }
 
 const hasVariants = (p) => p.variants.length > 0
 const productInStock = (p) => !hasVariants(p) || p.backorder || p.variants.some((v) => v.stock > 0)
-const onSale = (p) => p.compareAt && p.compareAt > p.price
 const needsChoice = (p) =>
   hasVariants(p) && (p.variants.length > 1 || p.variants[0].size || p.variants[0].colour)
+
+/* Price of a product (optionally a variant) in a currency; null if not sold in it */
+const priceIn = (p, cur, v = null) => {
+  const base = p.prices[cur]
+  if (!base) return null
+  return (cur === p.baseCur ? v?.price : v?.prices?.[cur]) ?? base.price
+}
+const onSale = (p) => {
+  const c = p.prices[currency.value]?.compare
+  return !!c && c > priceIn(p, currency.value)
+}
+const otherPrices = (p) =>
+  Object.keys(p.prices)
+    .filter((c) => c !== currency.value)
+    .map((c) => formatKobo(priceIn(p, c), c))
+    .join(' · ')
 
 /* ---------- Data ---------- */
 function buildQuery(extraOffset = 0) {
@@ -166,7 +190,6 @@ async function loadCatalog({ append = false } = {}) {
   loadError.value = false
   try {
     const res = await ApiService.get(`/catalog-public?${buildQuery(append ? offset.value : 0)}`)
-    console.log('catalog:', res)
     if (id !== requestId) return
     const root = Array.isArray(res) ? { products: res } : res?.data || res || {}
     if (Array.isArray(root.collections) && root.collections.length) {
@@ -256,11 +279,9 @@ const matchedVariant = computed(() => {
     ) || null
   )
 })
-const pagePrice = computed(() => {
-  if (!selected.value) return 0
-
-  return matchedVariant.value?.price ?? selected.value.price
-})
+const pagePrice = computed(() =>
+  selected.value ? (priceIn(selected.value, currency.value, matchedVariant.value) ?? 0) : 0
+)
 const pageStock = computed(() => {
   const p = selected.value
   if (!p) return 0
@@ -273,10 +294,18 @@ const pageSoldOut = computed(() => {
   return hasVariants(p) && !!matchedVariant.value && matchedVariant.value.stock <= 0
 })
 const maxPickQty = computed(() => (selected.value?.backorder ? 99 : Math.max(pageStock.value, 1)))
+const pageOnSale = computed(() => {
+  const c = selected.value?.prices[currency.value]?.compare
+  return !!c && c > pagePrice.value
+})
 
 function addFromPage() {
   const p = selected.value
   if (!p) return
+  if (priceIn(p, currency.value, matchedVariant.value) == null) {
+    pageError.value = `Not sold in ${currency.value}.`
+    return
+  }
   if (hasVariants(p)) {
     if ((sizes.value.length && !pickSize.value) || (colours.value.length && !pickColour.value)) {
       pageError.value = 'Choose your size and colour first.'
@@ -291,35 +320,32 @@ function addFromPage() {
       return
     }
   } else if (!productInStock(p)) return
-  addToCart(p, matchedVariant.value, pickQty.value)
-  cartOpen.value = true
+  if (addToCart(p, matchedVariant.value, pickQty.value)) cartOpen.value = true
 }
 
 /* ---------- Cart ---------- */
-const cartCount = computed(() =>
-  cart.value.reduce((s, i) => s + i.qty, 0)
-)
+const cartCount = computed(() => cart.value.reduce((s, i) => s + i.qty, 0))
+const cartSubtotal = computed(() => cart.value.reduce((s, i) => s + i.price * i.qty, 0))
+const cartCurrency = computed(() => cart.value[0]?.currency || currency.value)
 
-const cartSubtotal = computed(() =>
-  cart.value.reduce((s, i) => s + i.price * i.qty, 0)
-)
-
-const cartCurrency = computed(() => cart.value[0]?.currency || 'NGN')
 // Display only. The server (shop_settings.delivery_fees) is the source of truth, so keep these in sync.
 const DELIVERY_FEES = { NGN: 500000, USD: 2500, GBP: 2000, EUR: 2300 }
 const shipping = computed(() => DELIVERY_FEES[cartCurrency.value] ?? 0)
-
 const cartTotal = computed(() => cartSubtotal.value + shipping.value)
 
 function addToCart(p, variant, qty) {
+  const cur = currency.value
+  if (priceIn(p, cur, variant) == null) {
+    showToast(`Not sold in ${cur}`)
+    return false
+  }
+  if (cart.value.length && cart.value[0].currency !== cur) {
+    showToast(`Your cart is in ${cart.value[0].currency}. Empty it to buy in ${cur}.`)
+    return false
+  }
   const key = `${p.id}:${variant?.id || 'base'}`
   const max = p.backorder || !variant ? 99 : Math.max(variant.stock, 0)
   const existing = cart.value.find((i) => i.key === key)
-  const cartCur = cart.value[0]?.currency || 'NGN'
-if (cart.value.length && cartCur !== p.currency) {
-  showToast(`Your cart is in ${cartCur}. Empty it to buy in ${p.currency}.`)
-  return
-}
   if (existing) {
     existing.qty = Math.min(existing.qty + qty, max || existing.qty + qty)
   } else {
@@ -331,13 +357,14 @@ if (cart.value.length && cartCur !== p.currency) {
       image: p.image,
       size: variant?.size || '',
       colour: variant?.colour || '',
-      price: variant?.price ?? p.price,
+      price: priceIn(p, cur, variant),
       qty,
       max,
-      currency: p.currency || 'NGN'
+      currency: cur
     })
   }
   showToast(`${p.name} added to your cart`)
+  return true
 }
 
 function changeQty(key, delta) {
@@ -393,6 +420,7 @@ async function submitCheckout() {
       email: f.email.trim(),
       phone: f.phone.trim(),
       note: f.note.trim(),
+      currency: cartCurrency.value,
       // ids and quantities only; the server prices everything
       items: cart.value.map((i) => ({
         productId: i.productId,
@@ -403,10 +431,23 @@ async function submitCheckout() {
         line1: f.address.trim(),
         city: f.city.trim(),
         state: f.state.trim(),
-        country: 'NG',
+        country: cartCurrency.value === 'NGN' ? 'NG' : '',
         phone: f.phone.trim()
       }
     })
+
+    // Non-NGN: no Paystack yet, so settle manually on WhatsApp
+    if (res?.manual) {
+      const msg =
+        `Hello AnniePetars, I placed order ${res.orderNumber} ` +
+        `(${formatKobo(res.amount, res.currency)}, delivery included). ` +
+        `Please send me the international payment details.`
+      emptyCart()
+      cartOpen.value = false
+      window.location.href = `${WHATSAPP}?text=${encodeURIComponent(msg)}`
+      return
+    }
+
     if (!res?.authorizationUrl) throw new Error('No payment link returned')
     window.location.href = res.authorizationUrl
   } catch (e) {
@@ -451,9 +492,6 @@ const onScroll = () => {
 const goTo = (i) => track.value?.scrollTo({ left: i * track.value.clientWidth, behavior: 'smooth' })
 const slide = (d) =>
   goTo(Math.min(Math.max(activeImage.value + d, 0), selected.value.images.length - 1))
-const pageOnSale = computed(
-  () => !!selected.value?.compareAt && selected.value.compareAt > pagePrice.value
-)
 
 /* ---------- UI plumbing ---------- */
 function showToast(msg) {
@@ -480,10 +518,11 @@ watch(
 
 onMounted(() => {
   cart.value = safeLoad(LS_CART)
+  if (cart.value[0]?.currency) currency.value = cart.value[0].currency
   parseHash()
   window.addEventListener('hashchange', parseHash)
   loadCatalog()
-  checkReturn() // add this
+  checkReturn()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', parseHash)
@@ -504,7 +543,7 @@ onBeforeUnmount(() => {
           @click.prevent="goList"
         >
           <span class="flex items-center gap-3">
-            <img src="../assets/annie-peters-logo.png" class="w-20" alt="">
+            <img src="../assets/annie-peters-logo.png" class="w-20" alt="" />
           </span>
         </a>
 
@@ -513,6 +552,9 @@ onBeforeUnmount(() => {
             >BACK TO SITE</a
           >
           <span class="hidden h-6 w-px bg-black/15 sm:inline-block"></span>
+          <el-select v-model="currency" size="small" style="width: 84px" aria-label="Currency">
+  <el-option v-for="c in CURS" :key="c" :label="c" :value="c" />
+</el-select>
           <button
             class="flex items-center gap-2 font-semibold"
             aria-label="Open cart"
@@ -541,18 +583,18 @@ onBeforeUnmount(() => {
           </label>
 
           <div class="">
-           <v-select
-  v-model="activeCollection"
-  :items="collections"
-  item-title="name"
-  item-value="slug"
-  placeholder="Filter by category"
-  clearable
-  variant="outlined"
-  density="compact"
-  hide-details
-  class="category-select"
-/>
+            <v-select
+              v-model="activeCollection"
+              :items="collections"
+              item-title="name"
+              item-value="slug"
+              placeholder="Filter by category"
+              clearable
+              variant="outlined"
+              density="compact"
+              hide-details
+              class="category-select"
+            />
           </div>
         </div>
 
@@ -600,15 +642,15 @@ onBeforeUnmount(() => {
           <article v-for="p in products" :key="p.id" class="group flex flex-col">
             <a
               :href="`#/product/${encodeURIComponent(p.slug || p.id)}`"
-          class="relative block w-full aspect-[3/4] overflow-hidden rounded-lg bg-[#FFF7F1]"
+              class="relative block w-full aspect-[3/4] overflow-hidden rounded-lg bg-[#FFF7F1]"
             >
               <img
-  v-if="p.image"
-  :src="p.image"
-  :alt="p.name"
-  loading="lazy"
-  class="absolute inset-0 h-full w-full object-contain"
- />
+                v-if="p.image"
+                :src="p.image"
+                :alt="p.name"
+                loading="lazy"
+                class="absolute inset-0 h-full w-full object-contain"
+              />
               <span v-else class="flex h-full items-center justify-center text-[#C4623A]/50">
                 <i class="fa-solid fa-image text-4xl"></i>
               </span>
@@ -632,12 +674,18 @@ onBeforeUnmount(() => {
             </a>
 
             <div class="mt-2 flex items-center justify-between gap-2">
-              <p class="text-xs font-semibold">
-                <span v-if="onSale(p)" class="mr-1 font-normal text-[#5A413A] line-through">{{
-                  formatKobo(p.compareAt, p.currency)
-                }}</span>
-                {{ formatKobo(p.price, p.currency) }}
-              </p>
+              <div>
+                <p class="text-xs font-semibold">
+                  <template v-if="p.prices[currency]">
+                    <span v-if="onSale(p)" class="mr-1 font-normal text-[#5A413A] line-through">{{
+                      formatKobo(p.prices[currency].compare, currency)
+                    }}</span>
+                    {{ formatKobo(priceIn(p, currency), currency) }}
+                  </template>
+                  <span v-else class="font-normal">Not sold in {{ currency }}</span>
+                </p>
+                <p class="mt-0.5 text-[10px] text-[#8A7168]">{{ otherPrices(p) }}</p>
+              </div>
               <div class="stepper" :class="{ disabled: !productInStock(p) }">
                 <button aria-label="Remove one" :disabled="!qtyInCart(p)" @click="cardMinus(p)">
                   −
@@ -688,36 +736,36 @@ onBeforeUnmount(() => {
           <div>
             <div class="relative">
               <div
-  ref="track"
-  class="flex aspect-[3/4] w-full snap-x snap-mandatory overflow-x-auto rounded-lg bg-[#FFF7F1] [scrollbar-width:none]"
-  @scroll.passive="onScroll"
->
+                ref="track"
+                class="flex aspect-[3/4] w-full snap-x snap-mandatory overflow-x-auto rounded-lg bg-[#FFF7F1] [scrollbar-width:none]"
+                @scroll.passive="onScroll"
+              >
                 <div
-  v-for="(m, idx) in selected.images"
-  :key="m.url + idx"
-  class="relative h-full w-full shrink-0 snap-center"
->
- <video
-  v-if="m.type === 'video'"
-  :src="m.url"
-  class="h-full w-full cursor-pointer object-contain"
-  muted
-  autoplay
-  loop
-  playsinline
-  preload="metadata"
-  disablepictureinpicture
-  @contextmenu.prevent
-  @click="(e) => (e.target.paused ? e.target.play() : e.target.pause())"
-/>
+                  v-for="(m, idx) in selected.images"
+                  :key="m.url + idx"
+                  class="relative h-full w-full shrink-0 snap-center"
+                >
+                  <video
+                    v-if="m.type === 'video'"
+                    :src="m.url"
+                    class="h-full w-full cursor-pointer object-contain"
+                    muted
+                    autoplay
+                    loop
+                    playsinline
+                    preload="metadata"
+                    disablepictureinpicture
+                    @contextmenu.prevent
+                    @click="(e) => (e.target.paused ? e.target.play() : e.target.pause())"
+                  />
 
-  <img
-    v-else
-    :src="m.url"
-    :alt="selected.name"
-    class="absolute inset-0 h-full w-full object-contain p-2"
-  />
-</div>
+                  <img
+                    v-else
+                    :src="m.url"
+                    :alt="selected.name"
+                    class="absolute inset-0 h-full w-full object-contain p-2"
+                  />
+                </div>
                 <div
                   v-if="!selected.images.length"
                   class="flex h-full w-full items-center justify-center text-[#C4623A]/50"
@@ -768,10 +816,15 @@ onBeforeUnmount(() => {
             <h1 class="text-2xl leading-snug md:text-[1.7rem]">{{ selected.name }}</h1>
             <p class="mt-3 flex items-baseline gap-3">
               <span v-if="pageOnSale" class="text-sm text-[#5A413A] line-through">{{
-                formatKobo(selected.compareAt, selected.currency)
+                formatKobo(selected.prices[currency].compare, currency)
               }}</span>
-              <span class="text-2xl font-semibold">{{ formatKobo(pagePrice, selected.currency) }}</span>
+              <span class="text-2xl font-semibold">{{
+                selected.prices[currency]
+                  ? formatKobo(pagePrice, currency)
+                  : `Not sold in ${currency}`
+              }}</span>
             </p>
+            <p class="mt-1 text-xs text-[#8A7168]">{{ otherPrices(selected) }}</p>
 
             <div class="mt-6">
               <p class="mb-2 text-sm">Quantity:</p>
@@ -1039,7 +1092,13 @@ onBeforeUnmount(() => {
           ></textarea>
           <p v-if="formError" class="text-xs text-[#B63C34]">{{ formError }}</p>
           <button type="submit" class="btn-dark w-full justify-center" :disabled="paying">
-            {{ paying ? 'REDIRECTING...' : `PAY ${formatKobo(cartTotal, cartCurrency)}` }}
+            {{
+              paying
+                ? 'PLEASE WAIT...'
+                : cartCurrency === 'NGN'
+                  ? `PAY ${formatKobo(cartTotal, cartCurrency)}`
+                  : 'ORDER & PAY VIA WHATSAPP'
+            }}
           </button>
           <button
             type="button"
@@ -1067,40 +1126,36 @@ onBeforeUnmount(() => {
           <button class="btn-dark mt-6" @click="cartOpen = false">Continue shopping</button>
         </div>
 
-       <div
-  v-if="step === 'cart' && cart.length"
-  class="border-t border-black/10 px-6 py-6 text-xs"
->
-  <p class="flex justify-between py-2">
-  <span>Items Subtotal</span>
-  <span>{{ formatKobo(cartSubtotal, cartCurrency) }}</span>
-</p>
+        <div
+          v-if="step === 'cart' && cart.length"
+          class="border-t border-black/10 px-6 py-6 text-xs"
+        >
+          <p class="flex justify-between py-2">
+            <span>Items Subtotal</span>
+            <span>{{ formatKobo(cartSubtotal, cartCurrency) }}</span>
+          </p>
 
-<p class="flex justify-between py-2">
-  <span>
-    Delivery Fee
-    <span v-if="cartCurrency === 'NGN'" class="mt-1 block text-[10px] text-[#8A7168]">
-      Flat rate within Lagos
-    </span>
-  </span>
-  <span>{{ formatKobo(shipping, cartCurrency) }}</span>
-</p>
+          <p class="flex justify-between py-2">
+            <span>
+              Delivery Fee
+              <span v-if="cartCurrency === 'NGN'" class="mt-1 block text-[10px] text-[#8A7168]">
+                Flat rate within Lagos
+              </span>
+            </span>
+            <span>{{ formatKobo(shipping, cartCurrency) }}</span>
+          </p>
 
-<div class="my-3 border-t border-black/10"></div>
+          <div class="my-3 border-t border-black/10"></div>
 
-<p class="flex justify-between py-2 text-sm font-bold text-[#2A1B16]">
-  <span>Total</span>
-  <span>{{ formatKobo(cartTotal, cartCurrency) }}</span>
-</p>
+          <p class="flex justify-between py-2 text-sm font-bold text-[#2A1B16]">
+            <span>Total</span>
+            <span>{{ formatKobo(cartTotal, cartCurrency) }}</span>
+          </p>
 
-  
-  <button
-    class="btn-dark mt-4 w-full justify-center"
-    @click="beginCheckout"
-  >
-    CONTINUE
-  </button>
-</div>
+          <button class="btn-dark mt-4 w-full justify-center" @click="beginCheckout">
+            CONTINUE
+          </button>
+        </div>
       </div>
     </v-navigation-drawer>
   </v-layout>
