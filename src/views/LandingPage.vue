@@ -7,7 +7,7 @@ import { createCheckout, verifyPayment } from '@/services/checkout'
 const LANDING_URL = 'https://anniepetars.com'
 const PAGE_SIZE = 24
 const LS_CART = 'ap_cart_v1'
-const CURS = ['NGN', 'USD', 'GBP', 'EUR']
+const CURS = ['GBP', 'NGN', 'USD', 'EUR']
 
 /* ---------- State ---------- */
 const collections = ref([])
@@ -18,7 +18,7 @@ const loadError = ref(false)
 const hasMore = ref(false)
 const offset = ref(0)
 
-const currency = ref('NGN') // currency the shopper is browsing in
+const currency = ref('GBP') // currency the shopper is browsing in
 const searchQuery = ref('')
 const activeCollection = ref('')
 
