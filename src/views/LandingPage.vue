@@ -20,7 +20,7 @@ const offset = ref(0)
 
 const currency = ref('GBP') // currency the shopper is browsing in
 const searchQuery = ref('')
-const activeCollection = ref('')
+const activeCollection = ref(null)
 
 const cartOpen = ref(false)
 const cart = ref([])
@@ -579,29 +579,44 @@ onBeforeUnmount(() => {
       <!-- ============ PAGE 1: LIST ============ -->
       <section v-if="route.name === 'list'" class="mx-auto max-w-6xl px-5 pb-20 pt-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <label class="search">
-            <i class="fa-solid fa-magnifying-glass text-[#5A413A]"></i>
-            <input
-              v-model="searchQuery"
-              type="search"
-              placeholder="What are you shopping for?"
-              aria-label="Search products"
-            />
-          </label>
+         <label class="search">
+  <i class="fa-solid fa-magnifying-glass search-icon"></i>
+
+  <input
+    v-model="searchQuery"
+    type="search"
+    placeholder="What are you shopping for?"
+    aria-label="Search products"
+  />
+
+  <button
+    v-if="searchQuery"
+    type="button"
+    class="search-clear"
+    aria-label="Clear search"
+    @click.prevent="searchQuery = ''"
+  >
+    <i class="fa-solid fa-xmark"></i>
+  </button>
+</label>
 
           <div class="">
-            <v-select
-              v-model="activeCollection"
-              :items="collections"
-              item-title="name"
-              item-value="slug"
-              placeholder="Filter by category"
-              clearable
-              variant="outlined"
-              density="compact"
-              hide-details
-              class="category-select"
-            />
+           <v-select
+  v-model="activeCollection"
+  :items="collections"
+  item-title="name"
+  item-value="slug"
+  placeholder="Filter by category"
+  persistent-placeholder
+  clearable
+  variant="outlined"
+  density="compact"
+  hide-details
+  color="#E2784A"
+  base-color="#C4623A"
+  class="category-select"
+  :menu-props="{ contentClass: 'ap-category-menu' }"
+/>
           </div>
         </div>
 
@@ -1236,23 +1251,84 @@ onBeforeUnmount(() => {
 }
 
 /* Search + filter (grey pills like the reference) */
-.ap .search,
-.ap .filter {
+/* Search field */
+.ap .search {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  background: #f1f1f1;
-  border-radius: 6px;
-  padding: 0.7rem 0.9rem;
-}
-.ap .search {
+  gap: 0.7rem;
   width: min(100%, 22rem);
+  min-height: 40px;
+  padding: 0.6rem 0.9rem;
+  background: #FFF7F1;
+  border: 1px solid #FFC4A3;
+  border-radius: 6px;
+  transition: all 0.25s ease;
 }
+
+/* Hover state */
+.ap .search:hover {
+  background: #FFE6D6;
+  border-color: #E2784A;
+}
+
+/* Focus state */
+.ap .search:focus-within {
+  background: #FFF7F1;
+  border-color: #E2784A;
+  box-shadow: 0 0 0 3px rgba(226, 120, 74, 0.12);
+}
+
+/* Search input */
 .ap .search input {
-  background: transparent;
-  outline: none;
+  flex: 1;
+  min-width: 0;
   width: 100%;
-  font-size: 0.8rem;
+  background: transparent;
+  border: none;
+  outline: none !important;
+  color: #2A1B16;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+/* Placeholder */
+.ap .search input::placeholder {
+  color: #8A7168;
+  opacity: 1;
+}
+
+/* Search icon */
+.ap .search-icon {
+  color: #C4623A;
+  font-size: 14px;
+}
+
+/* Clear search button */
+.ap .search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #C4623A;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ap .search-clear:hover {
+  color: #2A1B16;
+}
+
+/* Remove browser default clear button */
+.ap .search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 600px) {
+  .ap .search {
+    width: 100%;
+  }
 }
 .ap .filter {
   position: relative;
@@ -1441,5 +1517,96 @@ onBeforeUnmount(() => {
   width: 260px;
   min-width: 260px;
   flex-shrink: 0;
+}
+/* Category dropdown */
+.category-select {
+  width: 260px;
+  min-width: 260px;
+  flex-shrink: 0;
+}
+
+.category-select .v-field {
+  background: #FFF7F1;
+  border-radius: 6px;
+  color: #2A1B16;
+  font-size: 13px;
+  transition: all 0.25s ease;
+}
+
+.category-select .v-field__outline {
+  color: #FFC4A3;
+  --v-field-border-opacity: 1;
+}
+
+.category-select .v-field:hover {
+  background: #FFE6D6;
+}
+
+.category-select .v-field--focused .v-field__outline {
+  color: #E2784A;
+}
+
+.category-select input::placeholder {
+  color: #5A413A;
+  opacity: 1;
+}
+
+.category-select .v-select__selection-text {
+  color: #2A1B16;
+  font-weight: 500;
+}
+
+.category-select .v-field__append-inner,
+.category-select .v-field__clearable {
+  color: #C4623A;
+}
+
+/* Dropdown menu */
+.ap-category-menu {
+  border: 1px solid #FFC4A3;
+  border-radius: 8px !important;
+  overflow: hidden;
+  margin-top: 6px;
+  box-shadow: 0 8px 24px rgba(42, 27, 22, 0.1) !important;
+}
+
+.ap-category-menu .v-list {
+  background: #FFF7F1 !important;
+  padding: 5px;
+}
+
+.ap-category-menu .v-list-item {
+  color: #5A413A;
+  border-radius: 5px;
+  min-height: 38px;
+  margin: 2px 0;
+  transition: background 0.2s ease;
+}
+
+.ap-category-menu .v-list-item-title {
+  font-size: 13px;
+}
+
+.ap-category-menu .v-list-item:hover {
+  background: #FFE6D6;
+  color: #2A1B16;
+}
+
+.ap-category-menu .v-list-item--active {
+  background: #FFC4A3 !important;
+  color: #2A1B16 !important;
+  font-weight: 600;
+}
+
+.ap-category-menu .v-list-item__overlay {
+  opacity: 0 !important;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 600px) {
+  .category-select {
+    width: 100%;
+    min-width: 0;
+  }
 }
 </style>
